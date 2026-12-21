@@ -157,7 +157,8 @@
     const mine = ++run, userId = api().getCurrentUserId();
     const link = (text, href) => el('a', { href }, text);
     const nav = el('nav', {}, link('Search', '#/search'), link('Settings', '#/mypreferencesmenu'),
-      el('button', { onclick: () => { classic = true; root.hidden = true; } }, 'Classic home'));
+      el('button', { onclick: () => { classic = true; root.hidden = true; } }, 'Classic home'),
+      el('button', { onclick: () => window.jhSwitchUser() }, 'Switch user'));
     const blocks = sections(userId).map(([name, load]) => {
       const h = el('h2', {}, typeof name === 'string' ? name : name());
       const row = el('div', { className: 'row' }, 'Loading…');
@@ -198,4 +199,114 @@
     root.hidden = !home || classic;
     if (home && !classic) render();
   }, 300);
+})();
+
+// "Who's watching?" profile picker. Profiles are remembered per browser or device.
+(() => {
+  const LIST = 'jh_profiles', CREDS = 'jellyfin_credentials', SEEN = 'jh_seen';
+  const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } };
+  const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  const api = () => window.ApiClient;
+  const auth = token => ({ Authorization: `MediaBrowser Token="${token}"` });
+  let screen, saved = '', opened = false;
+
+  const el = (tag, props = {}, ...kids) => {
+    const n = Object.assign(document.createElement(tag), props);
+    n.append(...kids);
+    return n;
+  };
+  document.head.append(el('style', {}, `
+#jhw{position:fixed;inset:0;z-index:1300;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:36px;background:linear-gradient(#000 0%,#09041a 46%,#1e0b42 100%);color:#fff;font-family:Inter,system-ui,sans-serif}
+#jhw h1{margin:0;font-size:clamp(1.8rem,4vw,3rem)}
+#jhw .people{display:flex;flex-wrap:wrap;justify-content:center;gap:32px;padding:0 24px}
+#jhw button{background:none;border:0;color:inherit;font:inherit;cursor:pointer}
+#jhw .face{position:relative;display:flex;align-items:center;justify-content:center;width:clamp(96px,11vw,168px);aspect-ratio:1;margin:0 auto 12px;border-radius:50%;overflow:hidden;font-size:3rem;background:linear-gradient(135deg,#6366f1,#d946ef);border:3px solid #818cf877}
+#jhw .face img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#jhw button:focus{outline:0}
+#jhw button:hover .face,#jhw button:focus .face{border-color:#fff;box-shadow:0 0 28px #6366f1}
+#jhw .small:focus{text-decoration:underline}`));
+
+  // Point the Jellyfin client at another saved login (or none), then reload.
+  function use(profile) {
+    const creds = read(CREDS, { Servers: [] });
+    const server = creds.Servers.find(s => s.Id === api().serverId());
+    if (!server) return;
+    server.UserId = profile ? profile.id : null;
+    server.AccessToken = profile ? profile.token : null;
+    write(CREDS, creds);
+    sessionStorage.setItem(SEEN, '1');
+    location.hash = profile ? '#/home' : '#/login';
+    location.reload();
+  }
+
+  const profiles = () => read(LIST, []).filter(p => p.server === api().serverId());
+  const forget = id => write(LIST, read(LIST, []).filter(p => !(p.id === id && p.server === api().serverId())));
+  const close = () => { screen?.remove(); screen = null; };
+
+  async function pick(p, manage) {
+    if (manage) {
+      fetch(api().getUrl('Sessions/Logout'), { method: 'POST', headers: auth(p.token) }).catch(() => {});
+      forget(p.id);
+      if (p.token === api().accessToken()) use(null);
+      else show(true);
+      return;
+    }
+    if (p.token === api().accessToken()) return close();
+    let res;
+    try { res = await fetch(api().getUrl('Users/Me'), { headers: auth(p.token) }); }
+    catch { return; }
+    if (res.ok) return use(p);
+    if (res.status === 401) { forget(p.id); use(null); }
+  }
+
+  function show(manage) {
+    close();
+    const person = (name, face, onclick) =>
+      el('button', { onclick }, el('div', { className: 'face' }, ...face), name);
+    const people = profiles().map(p => {
+      const img = el('img', { src: api().getUrl('UserImage', { userId: p.id }), alt: '' });
+      img.onerror = () => img.remove();
+      return person(manage ? `Remove ${p.name}` : p.name, [p.name[0].toUpperCase(), img], () => pick(p, manage));
+    });
+    people.push(person('Add user', ['+'], () => use(null)));
+    screen = el('div', { id: 'jhw' },
+      el('h1', {}, manage ? 'Remove a profile' : "Who's watching?"),
+      el('div', { className: 'people' }, ...people),
+      el('button', { className: 'small', onclick: () => show(!manage) }, manage ? 'Done' : 'Manage profiles'));
+    document.body.append(screen);
+    screen.querySelector('button').focus();
+  }
+  window.jhSwitchUser = () => show(false);
+
+  // Arrow keys and TV remotes move between the circles.
+  window.addEventListener('keydown', e => {
+    if (!screen) return;
+    e.stopPropagation();
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const all = [...screen.querySelectorAll('button')];
+    all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+  }, true);
+
+  setInterval(async () => {
+    if (!api()?.serverId()) return;
+    const token = api().accessToken(), server = api().serverId();
+    if (token && token !== saved) {
+      saved = token;
+      try {
+        const res = await fetch(api().getUrl('Users/Me'), { headers: auth(token) });
+        if (res.ok) {
+          const u = await res.json();
+          forget(u.Id);
+          write(LIST, [...read(LIST, []), { id: u.Id, name: u.Name, token, server }]);
+        } else saved = '';
+      } catch { saved = ''; }
+    }
+    if (!opened && !sessionStorage.getItem(SEEN) && profiles().length) {
+      opened = true;
+      sessionStorage.setItem(SEEN, '1');
+      show(false);
+    }
+  }, 500);
 })();
