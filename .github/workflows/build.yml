@@ -1,14 +1,33 @@
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
-  build:
+  release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet publish JellyHome.csproj -c Release -o out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: JellyHome
-          path: out/JellyHome.dll
+      - name: Build and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=1.0.${{ github.run_number }}.0
+          dotnet publish JellyHome.csproj -c Release -o out -p:Version=$V
+          zip -j JellyHome.zip out/JellyHome.dll
+          gh release create v$V JellyHome.zip --title v$V --notes "Build $V"
+          SUM=$(md5sum JellyHome.zip | cut -d' ' -f1)
+          URL=https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/JellyHome.zip
+          cat > manifest.json <<EOF
+          [{"guid":"7b0f3c2a-5d41-4e8b-9a6f-2c1d8e4b7a90","name":"JellyHome",
+            "description":"Custom home screen","overview":"Custom home screen",
+            "owner":"$GITHUB_REPOSITORY_OWNER","category":"General",
+            "versions":[{"version":"$V","targetAbi":"12.4.0.0","sourceUrl":"$URL",
+              "checksum":"$SUM","changelog":"Build $V","timestamp":"$(date -u +%FT%TZ)"}]}]
+          EOF
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add manifest.json
+          git commit -m "Release $V"
+          git push
