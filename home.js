@@ -1,14 +1,20 @@
 (() => {
-  const css = `#jh{position:fixed;inset:0;z-index:1200;overflow-y:auto;background:#10141f;color:#eef0f6;padding:0 4vw 48px}
+  const css = `#jh{position:fixed;inset:0;z-index:1200;overflow-y:auto;background:linear-gradient(#000 0%,#09041a 46%,#1e0b42 100%);color:#fff;font-family:Inter,system-ui,sans-serif;padding:0 4vw 48px}
 #jh[hidden]{display:none}
 #jh nav{display:flex;flex-wrap:wrap;gap:22px;padding:20px 0}
 #jh a,#jh button{color:inherit;text-decoration:none;background:none;border:0;font:inherit;cursor:pointer;padding:0}
 #jh h2{font-size:1.25rem;margin:28px 0 12px}
 #jh .row{display:flex;gap:14px;overflow-x:auto;padding:4px 4px 12px;scroll-snap-type:x proximity}
 #jh .card{flex:0 0 clamp(120px,12vw,180px);scroll-snap-align:start;font-size:.9rem}
-#jh .art{aspect-ratio:2/3;border-radius:6px;background:#252c3f center/cover;margin-bottom:6px;position:relative}
-#jh .bar{position:absolute;left:0;bottom:0;height:4px;background:#f2b84b}
-#jh a:focus-visible,#jh button:focus-visible{outline:2px solid #f2b84b;outline-offset:2px}`;
+#jh .art{aspect-ratio:2/3;border-radius:16px;border:1px solid rgba(129,140,248,.48);box-shadow:0 12px 40px #0008;background:#101424 center/cover;overflow:hidden;margin-bottom:6px;position:relative}
+#jh .bar{position:absolute;left:0;bottom:0;height:4px;background:#818cf8}
+#jh a:focus-visible,#jh button:focus-visible{outline:2px solid #818cf8;outline-offset:2px}
+#jh input[type=search]{width:min(420px,100%);padding:10px 18px;border-radius:99px;border:1px solid #818cf855;background:#0007;color:#fff}
+#jh dialog{background:#0c101c;color:#fff;border:1px solid #818cf877;border-radius:16px;padding:24px;width:min(360px,90vw)}
+#jh dialog::backdrop{background:#000b}
+#jh label{display:block;padding:4px 0}
+#jh .go{background:linear-gradient(135deg,#6366f1,#d946ef);border-radius:12px;padding:10px 20px;margin-right:16px}
+#jh button:disabled{opacity:.4}`;
 
   let root, shown = false, classic = false, run = 0;
   const api = () => window.ApiClient;
@@ -29,7 +35,37 @@
 
   const detail = id => `#/details?id=${id}&serverId=${api().serverId()}`;
 
-  function card(i) {
+  async function ask(item) {
+    const note = el('p', {}, 'Checking your limit…');
+    const box = el('div', {});
+    const send = el('button', { className: 'go', disabled: true }, 'Request');
+    const d = el('dialog', {}, el('h2', {}, item.title), note, box, send,
+      el('button', { onclick: () => d.close() }, 'Close'));
+    d.onclose = () => d.remove();
+    root.append(d);
+    d.showModal();
+    try {
+      const o = await get(`JellyHome/options/${item.type}/${item.id}`);
+      const unit = item.type === 'tv' ? 'seasons' : 'movies';
+      note.textContent = o.limit ? `${o.remaining} of ${o.limit} ${unit} left.` : 'No request limit.';
+      box.append(...o.seasons.map(n => el('label', {}, el('input', { type: 'checkbox', value: n }), ` Season ${n}`)));
+      send.disabled = !!o.limit && o.remaining < 1;
+    } catch { note.textContent = 'Could not reach Seerr, or you have no Seerr account.'; }
+    send.onclick = async () => {
+      send.disabled = true;
+      const seasons = [...box.querySelectorAll('input:checked')].map(c => +c.value);
+      const res = await fetch(api().getUrl('JellyHome/request'), {
+        method: 'POST',
+        headers: { Authorization: `MediaBrowser Token="${api().accessToken()}"`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: item.type, id: item.id, seasons })
+      });
+      const reply = await res.json().catch(() => null);
+      note.textContent = res.ok ? reply.message : typeof reply === 'string' ? reply : 'Request failed.';
+      send.disabled = res.ok;
+    };
+  }
+
+  function card(i, canRequest) {
     const art = el('div', { className: 'art' });
     let href, title;
     if (i.Id) {
@@ -46,7 +82,8 @@
       title = i.title;
     }
     const a = el('a', { className: 'card', href }, art, title);
-    if (!href.startsWith('#')) { a.target = '_blank'; a.rel = 'noopener'; }
+    if (canRequest && !i.Id && !i.jellyfinId) a.onclick = e => { e.preventDefault(); ask(i); };
+    else if (!href.startsWith('#')) { a.target = '_blank'; a.rel = 'noopener'; }
     return a;
   }
 
@@ -56,11 +93,35 @@
     const movies = 'Movie,Series';
 
     let title = 'Because you watched';
+    // Blend titles similar to recent watches and favourites; repeats and shared genres rank higher.
     const similar = async () => {
-      const [last] = await items({ IncludeItemTypes: 'Movie,Episode', Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 1 });
-      if (!last) return [];
-      title = `Because you watched ${last.SeriesName || last.Name}`;
-      return (await get(`Items/${last.SeriesId || last.Id}/Similar`, { userId, Limit: 24 })).Items;
+      const base = { IncludeItemTypes: 'Movie,Episode', Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 40 };
+      const [played, favs] = await Promise.all([items(base), items({ IncludeItemTypes: movies, Filters: 'IsFavorite', Limit: 5 })]);
+      const seeds = new Map();
+      for (const i of played) {
+        const id = i.SeriesId || i.Id;
+        if (!seeds.has(id) && seeds.size < 8) seeds.set(id, { name: i.SeriesName || i.Name, weight: 1 / (1 + seeds.size * 0.3) });
+      }
+      for (const f of favs) if (!seeds.has(f.Id)) seeds.set(f.Id, { name: f.Name, weight: 0.8 });
+      if (!seeds.size) return [];
+      title = `Because you watched ${[...seeds.values()][0].name}${seeds.size > 1 ? ' and more' : ''}`;
+      const details = (await get('Items', { userId, Ids: [...seeds.keys()].join(), Fields: 'Genres' })).Items;
+      const taste = {};
+      for (const d of details) for (const g of d.Genres || []) taste[g] = (taste[g] || 0) + seeds.get(d.Id).weight;
+      const top = Math.max(1, ...Object.values(taste));
+      const found = new Map();
+      await Promise.all([...seeds].map(async ([id, seed]) => {
+        const list = (await get(`Items/${id}/Similar`, { userId, Limit: 20, Fields: 'Genres' })).Items;
+        list.forEach((c, n) => {
+          if (seeds.has(c.Id) || c.UserData?.Played) return;
+          const genres = c.Genres || [];
+          const fit = genres.reduce((t, g) => t + (taste[g] || 0), 0) / top / (genres.length || 1);
+          const entry = found.get(c.Id) || { item: c, score: fit };
+          entry.score += seed.weight * (1 - n / 25);
+          found.set(c.Id, entry);
+        });
+      }));
+      return [...found.values()].sort((x, y) => y.score - x.score).slice(0, 24).map(e => e.item);
     };
 
     return [
@@ -95,12 +156,23 @@
       const box = el('section', {}, h, row);
       load().then(list => {
         if (typeof name !== 'string') h.textContent = name();
-        if (list.length) row.replaceChildren(...list.map(card));
+        if (list.length) row.replaceChildren(...list.map(i => card(i, name !== 'My requests')));
         else box.hidden = true;
       }).catch(() => { row.textContent = 'Could not load this row.'; });
       return box;
     });
-    root.replaceChildren(nav, ...blocks);
+    const results = el('div', { className: 'row', hidden: true });
+    const find = el('input', { type: 'search', placeholder: 'Find something to request' });
+    find.onkeydown = async e => {
+      if (e.key !== 'Enter' || !find.value.trim()) return;
+      results.hidden = false;
+      results.textContent = 'Searching…';
+      try {
+        const list = await get('JellyHome/search', { q: find.value });
+        results.replaceChildren(...(list.length ? list.map(i => card(i, true)) : ['No matches.']));
+      } catch { results.textContent = 'Search failed.'; }
+    };
+    root.replaceChildren(nav, find, results, ...blocks);
     try {
       const views = await get('UserViews', { userId });
       if (mine === run) nav.prepend(...views.Items.map(v => link(v.Name, detail(v.Id))));

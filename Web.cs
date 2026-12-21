@@ -78,11 +78,71 @@ public class HomeController : ControllerBase
 
     private static object Card(JsonNode m, string type, string jellyfinId = null) => new
     {
+        type,
+        id = (int)m["id"],
         title = (string)(m["title"] ?? m["name"]),
         poster = (string)m["posterPath"],
         jellyfinId,
         url = $"{Cfg.SeerrPublicUrl.TrimEnd('/')}/{type}/{(int)m["id"]}"
     };
+
+    // The signed-in Jellyfin user's own Seerr id, or null.
+    private async Task<int?> SeerrUser()
+    {
+        var me = User.FindFirst("Jellyfin-UserId")?.Value?.Replace("-", "");
+        if (string.IsNullOrEmpty(me) || Cfg.SeerrUrl == "") return null;
+        var users = (await Seerr("user?take=1000"))["results"].AsArray();
+        var u = users.FirstOrDefault(x => string.Equals(
+            ((string)x["jellyfinUserId"])?.Replace("-", ""), me, StringComparison.OrdinalIgnoreCase));
+        return u is null ? null : (int)u["id"];
+    }
+
+    [Authorize, HttpGet("search")]
+    public async Task<ActionResult> Search(string q)
+    {
+        if (Cfg.SeerrUrl == "" || string.IsNullOrWhiteSpace(q)) return Ok(Array.Empty<object>());
+        var results = (await Seerr("search?query=" + Uri.EscapeDataString(q)))["results"].AsArray();
+        return Ok(results.Where(m => (string)m["mediaType"] is "movie" or "tv")
+            .Select(m => Card(m, (string)m["mediaType"], (string)m["mediaInfo"]?["jellyfinMediaId"])));
+    }
+
+    [Authorize, HttpGet("options/{type}/{id:int}")]
+    public async Task<ActionResult> Options(string type, int id)
+    {
+        var user = await SeerrUser();
+        if (user is null || (type != "movie" && type != "tv")) return BadRequest("No matching Seerr user.");
+        var quota = (await Seerr($"user/{user}/quota"))[type];
+        var seasons = type == "tv"
+            ? (await Seerr($"tv/{id}"))["seasons"].AsArray().Select(s => (int)s["seasonNumber"]).Where(n => n > 0).ToArray()
+            : Array.Empty<int>();
+        return Ok(new { limit = (int?)quota["limit"], remaining = (int?)quota["remaining"], seasons });
+    }
+
+    public record Ask(string Type, int Id, int[] Seasons);
+
+    [Authorize, HttpPost("request")]
+    public async Task<ActionResult> Create([FromBody] Ask ask)
+    {
+        var user = await SeerrUser();
+        if (user is null) return BadRequest("No matching Seerr user.");
+        var body = new JsonObject { ["mediaType"] = ask.Type, ["mediaId"] = ask.Id };
+        if (ask.Type == "tv")
+        {
+            if (ask.Seasons is not { Length: > 0 }) return BadRequest("Pick at least one season.");
+            body["seasons"] = new JsonArray(ask.Seasons.Select(n => (JsonNode)n).ToArray());
+        }
+        using var req = new HttpRequestMessage(HttpMethod.Post, Cfg.SeerrUrl.TrimEnd('/') + "/api/v1/request");
+        req.Headers.Add("X-Api-Key", Cfg.SeerrApiKey);
+        // Act as this user so their permissions, approval rules and quota apply.
+        req.Headers.Add("X-API-User", user.ToString());
+        req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var res = await Http.SendAsync(req);
+        if (res.StatusCode == System.Net.HttpStatusCode.Created) return Ok(new { message = "Requested." });
+        var text = await res.Content.ReadAsStringAsync();
+        string why = null;
+        try { why = (string)JsonNode.Parse(text)?["message"]; } catch (System.Text.Json.JsonException) { }
+        return BadRequest(why ?? "Seerr did not create the request.");
+    }
 
     [Authorize, HttpGet("requests")]
     public async Task<ActionResult> Requests()
