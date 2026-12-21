@@ -1,5 +1,5 @@
 (() => {
-  const css = `#jh{position:fixed;inset:0;z-index:1200;overflow-y:auto;background:linear-gradient(#000 0%,#09041a 46%,#1e0b42 100%);color:#fff;font-family:Inter,system-ui,sans-serif;padding:0 4vw 48px}
+  const css = `#jh{position:fixed;inset:0;z-index:1050;overflow-y:auto;background:linear-gradient(#000 0%,#09041a 46%,#1e0b42 100%);color:#fff;font-family:Inter,system-ui,sans-serif;padding:0 4vw 48px}
 #jh[hidden]{display:none}
 #jh nav{display:flex;flex-wrap:wrap;gap:22px;padding:20px 0}
 #jh a,#jh button{color:inherit;text-decoration:none;background:none;border:0;font:inherit;cursor:pointer;padding:0}
@@ -155,8 +155,7 @@
 
   async function render() {
     const mine = ++run, userId = api().getCurrentUserId();
-    const link = (text, href) => el('a', { href }, text);
-    const nav = el('nav', {}, link('Search', '#/search'), link('Settings', '#/mypreferencesmenu'),
+    const nav = el('nav', {},
       el('button', { onclick: () => { classic = true; root.hidden = true; } }, 'Classic home'),
       el('button', { onclick: () => window.jhSwitchUser() }, 'Switch user'));
     const blocks = sections(userId).map(([name, load]) => {
@@ -182,14 +181,15 @@
       } catch { results.textContent = 'Search failed.'; }
     };
     root.replaceChildren(nav, find, results, ...blocks);
-    try {
-      const views = await get('UserViews', { userId });
-      if (mine === run) nav.prepend(...views.Items.map(v => link(v.Name, detail(v.Id))));
-    } catch { /* library links are optional */ }
   }
 
   setInterval(() => {
     const home = /^#\/home(\.html)?(\?|$)/.test(location.hash) && !!api()?.accessToken();
+    if (root && home) {
+      const bars = [...document.querySelectorAll('.MuiAppBar-root, .skinHeader')].map(b => b.getBoundingClientRect())
+        .filter(r => r.height && r.height < 200 && r.top < 100);
+      root.style.top = `${Math.max(0, ...bars.map(r => r.bottom))}px`;
+    }
     if (home === shown) return;
     shown = home;
     if (!root) {
