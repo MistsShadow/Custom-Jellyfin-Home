@@ -1,4 +1,5 @@
 (() => {
+  const build = new URL(document.currentScript.src).searchParams.get('v');
   const css = `#jh{position:fixed;inset:0;z-index:1050;overflow-y:auto;background:linear-gradient(#000 0%,#09041a 46%,#1e0b42 100%);color:#fff;font-family:Inter,system-ui,sans-serif;padding:0 4vw 48px}
 #jh[hidden]{display:none}
 #jh nav{display:flex;flex-wrap:wrap;gap:22px;padding:20px 0}
@@ -157,7 +158,8 @@
     const mine = ++run, userId = api().getCurrentUserId();
     const nav = el('nav', {},
       el('button', { onclick: () => { classic = true; root.hidden = true; } }, 'Classic home'),
-      el('button', { onclick: () => window.jhSwitchUser() }, 'Switch user'));
+      el('button', { onclick: () => window.jhSwitchUser() }, 'Switch user'),
+      el('span', {}, `Build ${build}`));
     const blocks = sections(userId).map(([name, load]) => {
       const h = el('h2', {}, typeof name === 'string' ? name : name());
       const row = el('div', { className: 'row' }, 'Loading…');

@@ -43,8 +43,9 @@ public class Inject : IStartupFilter
             var bytes = buffer.ToArray();
             if (ctx.Response.StatusCode == 200)
             {
+                var build = typeof(Plugin).Assembly.GetName().Version;
                 var html = Encoding.UTF8.GetString(bytes)
-                    .Replace("</body>", "<script defer src=\"../JellyHome/home.js\"></script></body>");
+                    .Replace("</body>", $"<script defer src=\"../JellyHome/home.js?v={build}\"></script></body>");
                 bytes = Encoding.UTF8.GetBytes(html);
                 ctx.Response.ContentLength = bytes.Length;
                 ctx.Response.Headers.CacheControl = "no-store";
@@ -64,8 +65,11 @@ public class HomeController : ControllerBase
     private static Config Cfg => Plugin.Instance.Configuration;
 
     [AllowAnonymous, HttpGet("home.js")]
-    public ActionResult Script() =>
-        File(typeof(Plugin).Assembly.GetManifestResourceStream("home.js"), "application/javascript");
+    public ActionResult Script()
+    {
+        Response.Headers.CacheControl = "no-store";
+        return File(typeof(Plugin).Assembly.GetManifestResourceStream("home.js"), "application/javascript");
+    }
 
     private static async Task<JsonNode> Seerr(string path)
     {
