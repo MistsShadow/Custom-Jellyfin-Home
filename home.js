@@ -136,6 +136,14 @@
       ['My requests', () => get('JellyHome/requests')],
       [() => title, similar],
       ['Latest movies and shows', () => get('Items/Latest', { userId, IncludeItemTypes: 'Movie,Episode', Limit: 24 })],
+      ['Recommended to request', async () => {
+        const base = { IncludeItemTypes: 'Movie', Fields: 'ProviderIds' };
+        const [played, favs] = await Promise.all([
+          items({ ...base, Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 8 }),
+          items({ ...base, Filters: 'IsFavorite', Limit: 4 })]);
+        const ids = [...new Set([...played, ...favs].map(i => i.ProviderIds?.Tmdb).filter(Boolean))];
+        return ids.length ? get('JellyHome/recommended', { ids: ids.join() }) : [];
+      }],
       ['Discover movies and shows', async () => {
         const [m, t] = await Promise.all([get('JellyHome/discover/movies'), get('JellyHome/discover/tv')]);
         return m.flatMap((x, n) => t[n] ? [x, t[n]] : [x]).concat(t.slice(m.length));

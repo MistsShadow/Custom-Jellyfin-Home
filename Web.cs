@@ -167,6 +167,32 @@ public class HomeController : ControllerBase
         return Ok(await Task.WhenAll(cards));
     }
 
+    // Movies recommended from the given TMDB ids (newest first) that are not downloaded or requested.
+    [Authorize, HttpGet("recommended")]
+    public async Task<ActionResult> Recommended(string ids)
+    {
+        if (Cfg.SeerrUrl == "") return Ok(Array.Empty<object>());
+        var seeds = (ids ?? "").Split(',').Select(x => int.TryParse(x, out var n) ? n : 0)
+            .Where(n => n > 0).Distinct().Take(10).ToArray();
+        var lists = await Task.WhenAll(seeds.Select(async id =>
+        {
+            try { return (await Seerr($"movie/{id}/recommendations"))["results"].AsArray(); }
+            catch (HttpRequestException) { return new JsonArray(); }
+        }));
+        var found = new Dictionary<int, (JsonNode Movie, double Score)>();
+        for (var s = 0; s < lists.Length; s++)
+            for (var r = 0; r < lists[s].Count; r++)
+            {
+                var m = lists[s][r];
+                var id = (int)m["id"];
+                var status = (int?)m["mediaInfo"]?["status"] ?? 1;
+                if (seeds.Contains(id) || status is >= 2 and <= 6) continue;
+                var score = (1 / (1 + s * 0.2)) * (1 - r / 25.0);
+                found[id] = found.TryGetValue(id, out var old) ? (m, old.Score + score) : (m, score);
+            }
+        return Ok(found.Values.OrderByDescending(x => x.Score).Take(24).Select(x => Card(x.Movie, "movie")));
+    }
+
     [Authorize, HttpGet("discover/{kind}")]
     public async Task<ActionResult> Discover(string kind)
     {
