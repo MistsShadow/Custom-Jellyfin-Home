@@ -1,0 +1,26 @@
+<div data-role="page" class="page type-interior pluginConfigurationPage" id="jhConfig">
+<div class="content-primary">
+<h2>JellyHome</h2>
+<p>Seerr URL (as the server reaches it)<br><input is="emby-input" id="SeerrUrl" placeholder="http://192.168.1.10:5055"></p>
+<p>Seerr public URL (as browsers reach it)<br><input is="emby-input" id="SeerrPublicUrl"></p>
+<p>Seerr API key<br><input is="emby-input" type="password" id="SeerrApiKey"></p>
+<button is="emby-button" class="raised button-submit block" id="jhSave">Save</button>
+</div>
+<script>
+(function () {
+  var id = '7b0f3c2a-5d41-4e8b-9a6f-2c1d8e4b7a90', keys = ['SeerrUrl', 'SeerrPublicUrl', 'SeerrApiKey'];
+  var page = document.querySelector('#jhConfig');
+  page.addEventListener('pageshow', function () {
+    ApiClient.getPluginConfiguration(id).then(function (c) {
+      keys.forEach(function (k) { page.querySelector('#' + k).value = c[k] || ''; });
+    });
+  });
+  page.querySelector('#jhSave').addEventListener('click', function () {
+    ApiClient.getPluginConfiguration(id).then(function (c) {
+      keys.forEach(function (k) { c[k] = page.querySelector('#' + k).value.trim(); });
+      ApiClient.updatePluginConfiguration(id, c).then(Dashboard.processPluginConfigurationUpdateResult);
+    });
+  });
+})();
+</script>
+</div>
