@@ -1,15 +1,20 @@
 (() => {
   const build = new URL(document.currentScript.src).searchParams.get('v');
-  const css = `#jh{position:fixed;inset:0;z-index:1050;overflow-y:auto;background:linear-gradient(#000 0%,#09041a 46%,#1e0b42 100%);color:#fff;font-family:Inter,system-ui,sans-serif;padding:0 4vw 48px}
+  const css = `#jh{position:fixed;top:0;left:0;right:0;bottom:0;z-index:1050;overflow-y:auto;background:linear-gradient(#000 0%,#09041a 46%,#1e0b42 100%);color:#fff;font-family:Inter,system-ui,sans-serif;padding:0 4vw 48px}
 #jh[hidden]{display:none}
 #jh nav{display:flex;flex-wrap:wrap;gap:22px;padding:20px 0}
 #jh a,#jh button{color:inherit;text-decoration:none;background:none;border:0;font:inherit;cursor:pointer;padding:0}
 #jh h2{font-size:1.25rem;margin:28px 0 12px}
 #jh .row{display:flex;gap:14px;overflow-x:auto;padding:4px 4px 12px;scroll-snap-type:x proximity}
 #jh .card{flex:0 0 clamp(120px,12vw,180px);scroll-snap-align:start;font-size:.9rem}
-#jh .art{aspect-ratio:2/3;border-radius:16px;border:1px solid rgba(129,140,248,.48);box-shadow:0 12px 40px #0008;background:#101424 center/cover;overflow:hidden;margin-bottom:6px;position:relative}
+#jh .art{height:0;padding-top:150%;border-radius:16px;border:1px solid rgba(129,140,248,.48);box-shadow:0 12px 40px #0008;background:#101424 center/cover;overflow:hidden;margin-bottom:6px;position:relative}
 #jh .bar{position:absolute;left:0;bottom:0;height:4px;background:#818cf8}
 #jh a:focus-visible,#jh button:focus-visible{outline:2px solid #818cf8;outline-offset:2px}
+#jh .art img{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}
+#jh .wide{flex-basis:clamp(220px,22vw,320px)}
+#jh .wide .art{padding-top:56.25%}
+#jh .sub{opacity:.7;font-size:.8rem}
+#jh .art img.logo{top:auto;left:8%;bottom:10%;width:auto;height:auto;max-width:60%;max-height:35%;object-fit:contain;filter:drop-shadow(0 2px 6px #000)}
 #jh input[type=search]{width:min(420px,100%);padding:10px 18px;border-radius:99px;border:1px solid #818cf855;background:#0007;color:#fff}
 #jh dialog{background:#0c101c;color:#fff;border:1px solid #818cf877;border-radius:16px;padding:24px;width:min(360px,90vw)}
 #jh dialog::backdrop{background:#000b}
@@ -66,30 +71,49 @@
     };
   }
 
-  function card(i, canRequest) {
+  const lazy = (art, url) => art.append(el('img', { src: url, loading: 'lazy', alt: '' }));
+
+  // Prefers Fanart/TMDb Thumb, then backdrops, then the item's own image.
+  function wideUrl(i) {
+    const w = { fillWidth: 480 }, at = (id, type) => api().getUrl(`Items/${id}/Images/${type}`, w);
+    if (i.ImageTags?.Thumb) return at(i.Id, 'Thumb');
+    if (i.ParentThumbItemId) return at(i.ParentThumbItemId, 'Thumb');
+    if (i.BackdropImageTags?.length) return at(i.Id, 'Backdrop');
+    if (i.ParentBackdropItemId) return at(i.ParentBackdropItemId, 'Backdrop');
+    return at(i.Id, 'Primary');
+  }
+
+  function card(i, canRequest, wide) {
     const art = el('div', { className: 'art' });
-    let href, title;
+    let href, title, sub = '';
     if (i.Id) {
-      const series = i.Type === 'Episode' && i.SeriesId;
-      const img = series ? i.SeriesId : i.Id;
-      art.style.backgroundImage = `url("${api().getUrl(`Items/${img}/Images/Primary`, { fillWidth: 360 })}")`;
+      const ep = i.Type === 'Episode' && i.SeriesId;
+      lazy(art, wide ? wideUrl(i) : api().getUrl(`Items/${ep ? i.SeriesId : i.Id}/Images/Primary`, { fillWidth: 240 }));
       href = detail(i.Id);
-      title = series ? `${i.SeriesName}: ${i.Name}` : i.Name;
+      title = ep ? i.SeriesName : i.Name;
+      if (ep) sub = `S${i.ParentIndexNumber || '?'} E${i.IndexNumber || '?'} · ${i.Name}`;
+      const logoId = i.ImageTags?.Logo ? i.Id : i.ParentLogoItemId;
+      if (wide && logoId) {
+        const logo = el('img', { className: 'logo', loading: 'lazy', alt: '', src: api().getUrl(`Items/${logoId}/Images/Logo`, { fillWidth: 240 }) });
+        logo.onerror = () => logo.remove();
+        art.append(logo);
+      }
       const pct = i.UserData?.PlayedPercentage;
       if (pct && pct < 100) art.append(el('div', { className: 'bar', style: `width:${pct}%` }));
     } else {
-      if (i.poster) art.style.backgroundImage = `url("https://image.tmdb.org/t/p/w342${i.poster}")`;
+      if (i.poster) lazy(art, `https://image.tmdb.org/t/p/w185${i.poster}`);
       href = i.jellyfinId ? detail(i.jellyfinId) : i.url;
       title = i.title;
     }
-    const a = el('a', { className: 'card', href }, art, title);
+    const a = el('a', { className: wide ? 'card wide' : 'card', href }, art, el('div', {}, title),
+      ...(sub ? [el('div', { className: 'sub' }, sub)] : []));
     if (canRequest && !i.Id && !i.jellyfinId) a.onclick = e => { e.preventDefault(); ask(i); };
     else if (!href.startsWith('#')) { a.target = '_blank'; a.rel = 'noopener'; }
     return a;
   }
 
   function sections(userId) {
-    const q = extra => ({ userId, Recursive: true, Limit: 24, ...extra });
+    const q = extra => ({ userId, Recursive: true, Limit: 16, ...extra });
     const items = async p => (await get('Items', q(p))).Items;
     const movies = 'Movie,Series';
 
@@ -128,15 +152,15 @@
     return [
       ['Continue watching and next up', async () => {
         const [a, b] = await Promise.all([
-          get('UserItems/Resume', { userId, Limit: 24, MediaTypes: 'Video' }),
-          get('Shows/NextUp', { userId, Limit: 24 })]);
+          get('UserItems/Resume', { userId, Limit: 12, MediaTypes: 'Video' }),
+          get('Shows/NextUp', { userId, Limit: 12 })]);
         const seen = new Set(a.Items.map(i => i.SeriesId || i.Id));
         return [...a.Items, ...b.Items.filter(i => !seen.has(i.SeriesId))];
       }],
       ['My list', () => items({ IncludeItemTypes: movies, Filters: 'IsFavorite', SortBy: 'SortName' })],
       ['My requests', () => get('JellyHome/requests')],
       [() => title, similar],
-      ['Latest movies and shows', () => get('Items/Latest', { userId, IncludeItemTypes: 'Movie,Episode', Limit: 24 })],
+      ['Latest movies and shows', () => items({ IncludeItemTypes: movies, SortBy: 'DateLastContentAdded,DateCreated', SortOrder: 'Descending' })],
       ['Recommended to request', async () => {
         const base = { IncludeItemTypes: 'Movie', Fields: 'ProviderIds' };
         const [played, favs] = await Promise.all([
@@ -147,7 +171,7 @@
       }],
       ['Discover movies and shows', async () => {
         const [m, t] = await Promise.all([get('JellyHome/discover/movies'), get('JellyHome/discover/tv')]);
-        return m.flatMap((x, n) => t[n] ? [x, t[n]] : [x]).concat(t.slice(m.length));
+        return m.flatMap((x, n) => t[n] ? [x, t[n]] : [x]).concat(t.slice(m.length)).slice(0, 24);
       }],
       ['Collections', () => items({ IncludeItemTypes: 'BoxSet', SortBy: 'SortName', Limit: 100 })],
       ['Watch again', () => items({ IncludeItemTypes: movies, Filters: 'IsPlayed', SortBy: 'DatePlayed,SortName', SortOrder: 'Descending' })]
@@ -166,7 +190,7 @@
       const box = el('section', {}, h, row);
       load().then(list => {
         if (typeof name !== 'string') h.textContent = name();
-        if (list.length) row.replaceChildren(...list.map(i => card(i, name !== 'My requests')));
+        if (list.length) row.replaceChildren(...list.map(i => card(i, name !== 'My requests', name === 'Continue watching and next up')));
         else box.hidden = true;
       }).catch(() => { row.textContent = 'Could not load this row.'; });
       return box;
@@ -185,7 +209,7 @@
     root.replaceChildren(nav, find, results, ...blocks);
   }
 
-  setInterval(() => {
+  const tick = () => {
     const home = /^#\/home(\.html)?(\?|$)/.test(location.hash) && !!api()?.accessToken();
     if (root && home) {
       const bars = [...document.querySelectorAll('.MuiAppBar-root, .skinHeader')].map(b => b.getBoundingClientRect())
@@ -200,7 +224,9 @@
     }
     root.hidden = !home || classic;
     if (home && !classic) render();
-  }, 300);
+  };
+  setInterval(tick, 1500);
+  window.addEventListener('hashchange', tick);
 })();
 
 // "Who's watching?" profile picker. Profiles are remembered per browser or device.
@@ -218,12 +244,12 @@
     return n;
   };
   document.head.append(el('style', {}, `
-#jhw{position:fixed;inset:0;z-index:1300;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:36px;background:linear-gradient(#000 0%,#09041a 46%,#1e0b42 100%);color:#fff;font-family:Inter,system-ui,sans-serif}
+#jhw{position:fixed;top:0;left:0;right:0;bottom:0;z-index:1300;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:36px;background:linear-gradient(#000 0%,#09041a 46%,#1e0b42 100%);color:#fff;font-family:Inter,system-ui,sans-serif}
 #jhw h1{margin:0;font-size:clamp(1.8rem,4vw,3rem)}
 #jhw .people{display:flex;flex-wrap:wrap;justify-content:center;gap:32px;padding:0 24px}
 #jhw button{background:none;border:0;color:inherit;font:inherit;cursor:pointer}
-#jhw .face{position:relative;display:flex;align-items:center;justify-content:center;width:clamp(96px,11vw,168px);aspect-ratio:1;margin:0 auto 12px;border-radius:50%;overflow:hidden;font-size:3rem;background:linear-gradient(135deg,#6366f1,#d946ef);border:3px solid #818cf877}
-#jhw .face img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#jhw .face{position:relative;display:flex;align-items:center;justify-content:center;width:clamp(96px,11vw,168px);height:clamp(96px,11vw,168px);margin:0 auto 12px;border-radius:50%;overflow:hidden;font-size:3rem;background:linear-gradient(135deg,#6366f1,#d946ef);border:3px solid #818cf877}
+#jhw .face img{position:absolute;top:0;left:0;right:0;bottom:0;width:100%;height:100%;object-fit:cover}
 #jhw button:focus{outline:0}
 #jhw button:hover .face,#jhw button:focus .face{border-color:#fff;box-shadow:0 0 28px #6366f1}
 #jhw .small:focus{text-decoration:underline}`));
@@ -310,5 +336,5 @@
       sessionStorage.setItem(SEEN, '1');
       show(false);
     }
-  }, 500);
+  }, 1500);
 })();
