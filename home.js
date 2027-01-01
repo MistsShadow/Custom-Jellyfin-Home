@@ -181,7 +181,7 @@
   async function render() {
     const mine = ++run, userId = api().getCurrentUserId();
     const nav = el('nav', {},
-      el('button', { onclick: () => { classic = true; root.hidden = true; } }, 'Classic home'),
+      el('button', { onclick: () => { sessionStorage.setItem('jh_classic', '1'); tick(); } }, 'Classic home'),
       el('button', { onclick: () => window.jhSwitchUser() }, 'Switch user'),
       el('span', {}, `Build ${build}`));
     const blocks = sections(userId).map(([name, load]) => {
@@ -209,21 +209,27 @@
     root.replaceChildren(nav, find, results, ...blocks);
   }
 
+  let wasVisible = false, back;
   const tick = () => {
     const home = /^#\/home(\.html)?(\?|$)/.test(location.hash) && !!api()?.accessToken();
-    if (root && home) {
+    classic = sessionStorage.getItem('jh_classic') === '1';
+    if (!root) {
+      document.head.append(el('style', {}, css + `#jhback[hidden]{display:none}
+#jhback{position:fixed;right:24px;bottom:24px;z-index:1050;padding:10px 18px;border-radius:99px;border:1px solid #818cf8;background:#0c101c;color:#fff;cursor:pointer}`));
+      root = document.body.appendChild(el('div', { id: 'jh', hidden: true }));
+      back = document.body.appendChild(el('button', { id: 'jhback', hidden: true,
+        onclick: () => { sessionStorage.removeItem('jh_classic'); tick(); } }, 'Custom home'));
+    }
+    const visible = home && !classic;
+    if (visible) {
       const bars = [...document.querySelectorAll('.MuiAppBar-root, .skinHeader')].map(b => b.getBoundingClientRect())
         .filter(r => r.height && r.height < 200 && r.top < 100);
       root.style.top = `${Math.max(0, ...bars.map(r => r.bottom))}px`;
     }
-    if (home === shown) return;
-    shown = home;
-    if (!root) {
-      document.head.append(el('style', {}, css));
-      root = document.body.appendChild(el('div', { id: 'jh', hidden: true }));
-    }
-    root.hidden = !home || classic;
-    if (home && !classic) render();
+    root.hidden = !visible;
+    back.hidden = !(home && classic);
+    if (visible && !wasVisible) render();
+    wasVisible = visible;
   };
   setInterval(tick, 1500);
   window.addEventListener('hashchange', tick);
